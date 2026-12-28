@@ -43,6 +43,19 @@ jobs:
           $xml = $xml.Replace('<ConfigurationType>DynamicLibrary</ConfigurationType>', '<ConfigurationType>StaticLibrary</ConfigurationType>')
           [IO.File]::WriteAllText($project, $xml, [Text.UTF8Encoding]::new($false))
           if ([IO.File]::ReadAllText($project).Contains('<ConfigurationType>DynamicLibrary</ConfigurationType>')) { throw "xavs2 project still requests a DLL" }
+          $header = 'sources/xavs2/source/xavs2.h'
+          $h = [IO.File]::ReadAllText($header)
+          if (-not $h.Contains('#ifdef XAVS2_EXPORTS')) { throw "xavs2 API export block not found" }
+          $replacement = '#if defined(XAVS2_STATIC)' + [Environment]::NewLine + '#  define XAVS2_API' + [Environment]::NewLine + '#elif defined(XAVS2_EXPORTS)'
+          $h = $h.Replace('#ifdef XAVS2_EXPORTS', $replacement)
+          [IO.File]::WriteAllText($header, $h, [Text.UTF8Encoding]::new($false))
+          foreach ($p in @('sources/xavs2/build/vs2013/libxavs2.vcxproj','sources/xavs2/build/vs2013/xavs2.vcxproj')) {
+            $x = [IO.File]::ReadAllText($p)
+            $n = ([regex]::Matches($x, '<PreprocessorDefinitions>')).Count
+            if ($n -lt 1) { throw "No PreprocessorDefinitions in $p" }
+            $x = [regex]::Replace($x, '<PreprocessorDefinitions>(.*?)</PreprocessorDefinitions>', '<PreprocessorDefinitions>XAVS2_STATIC;$1</PreprocessorDefinitions>')
+            [IO.File]::WriteAllText($p, $x, [Text.UTF8Encoding]::new($false))
+          }
           Copy-Item "$env:RUNNER_TEMP\\nasm-2.16.03\\nasm-2.16.03\\nasm.exe" sources/xavs2/build/vs2013/nasm.exe -Force
       - name: Diagnose upstream NASM invocation
         shell: pwsh
@@ -103,6 +116,19 @@ jobs:
           $xml = $xml.Replace('<ConfigurationType>DynamicLibrary</ConfigurationType>', '<ConfigurationType>StaticLibrary</ConfigurationType>')
           [IO.File]::WriteAllText($project, $xml, [Text.UTF8Encoding]::new($false))
           if ([IO.File]::ReadAllText($project).Contains('<ConfigurationType>DynamicLibrary</ConfigurationType>')) { throw "davs2 project still requests a DLL" }
+          $header = 'sources/davs2/source/davs2.h'
+          $h = [IO.File]::ReadAllText($header)
+          if (-not $h.Contains('#ifdef DAVS2_EXPORTS')) { throw "davs2 API export block not found" }
+          $replacement = '#if defined(DAVS2_STATIC)' + [Environment]::NewLine + '#  define DAVS2_API' + [Environment]::NewLine + '#elif defined(DAVS2_EXPORTS)'
+          $h = $h.Replace('#ifdef DAVS2_EXPORTS', $replacement)
+          [IO.File]::WriteAllText($header, $h, [Text.UTF8Encoding]::new($false))
+          foreach ($p in @('sources/davs2/build/vs2013/libdavs2.vcxproj','sources/davs2/build/vs2013/davs2.vcxproj')) {
+            $x = [IO.File]::ReadAllText($p)
+            $n = ([regex]::Matches($x, '<PreprocessorDefinitions>')).Count
+            if ($n -lt 1) { throw "No PreprocessorDefinitions in $p" }
+            $x = [regex]::Replace($x, '<PreprocessorDefinitions>(.*?)</PreprocessorDefinitions>', '<PreprocessorDefinitions>DAVS2_STATIC;$1</PreprocessorDefinitions>')
+            [IO.File]::WriteAllText($p, $x, [Text.UTF8Encoding]::new($false))
+          }
       - name: Diagnose upstream NASM invocation
         shell: pwsh
         run: |
