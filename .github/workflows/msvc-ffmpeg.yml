@@ -109,14 +109,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # uavs3d declares CMake 3.1, which leaves CMP0091 unset; then
-          # CMAKE_MSVC_RUNTIME_LIBRARY is ignored and its objects use /MD.
-          # Raise the local source minimum so the requested /MT runtime is honored.
-          $rootCmake = 'sources/uavs3d/CMakeLists.txt'
-          $rootText = [IO.File]::ReadAllText($rootCmake)
-          if (-not $rootText.Contains('cmake_minimum_required(VERSION 3.1)')) { throw "Unexpected uavs3d root CMake minimum-version declaration" }
-          $rootText = $rootText.Replace('cmake_minimum_required(VERSION 3.1)', 'cmake_minimum_required(VERSION 3.15)')
-          [IO.File]::WriteAllText($rootCmake, $rootText, [Text.UTF8Encoding]::new($false))
+          # CMake is pointed at sources/ directly, so set CMP0091 in that actual project.
+          # This must be set before CMake creates the first project target.
+          $sourceCmake = 'sources/uavs3d/source/CMakeLists.txt'
+          $sourceText = [IO.File]::ReadAllText($sourceCmake)
+          if (-not $sourceText.StartsWith('cmake_minimum_required(VERSION 3.15)')) {
+            $sourceText = "cmake_minimum_required(VERSION 3.15)`r`n" + $sourceText
+          }
+          [IO.File]::WriteAllText($sourceCmake, $sourceText, [Text.UTF8Encoding]::new($false))
           $p = 'sources/uavs3d/source/decoder/uavs3d.h'
           $h = [IO.File]::ReadAllText($p)
           $pattern = '(?m)^#ifdef UAVS3D_EXPORTS\r?\n#define AVS3D_API __declspec\(dllexport\)\r?\n#else\r?\n#define AVS3D_API __declspec\(dllimport\)\r?\n#endif'
@@ -144,6 +144,10 @@ jobs:
           [IO.File]::WriteAllText($p, $s, [Text.UTF8Encoding]::new($false))
           cmake -S sources/uavs3d/source -B build/uavs3d-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$env:GITHUB_WORKSPACE\prefix" -DCOMPILE_10BIT=1 -DBUILD_SHARED_LIBS=OFF '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' 2>&1 | Tee-Object -FilePath uavs3d-configure.log
           if ($LASTEXITCODE -ne 0) { throw "uavs3d configure failed: $LASTEXITCODE" }
+          $project = 'build/uavs3d-msvc/uavs3d.vcxproj'
+          if (-not (Test-Path $project)) { throw "uavs3d Visual Studio project was not generated" }
+          $projectText = [IO.File]::ReadAllText($project)
+          if (-not $projectText.Contains('<RuntimeLibrary>MultiThreaded</RuntimeLibrary>')) { throw "uavs3d Release project is not configured for static CRT (/MT)" }
           cmake --build build/uavs3d-msvc --config Release --parallel 2 2>&1 | Tee-Object -FilePath uavs3d-build.log
           if ($LASTEXITCODE -ne 0) { throw "uavs3d build failed: $LASTEXITCODE" }
           cmake --install build/uavs3d-msvc --config Release
