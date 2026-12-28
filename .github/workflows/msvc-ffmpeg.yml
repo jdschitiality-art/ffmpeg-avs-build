@@ -207,6 +207,7 @@ jobs:
           test -f "$UAVS3D_PC"
           sed -i "s|^prefix=.*|prefix=$PREFIX|" "$UAVS3D_PC"
           sed -i 's/ -lm//g; s/ -lpthread//g' "$UAVS3D_PC"
+          sed -i 's|^Cflags:|Cflags: -DUAVS3D_STATIC |' "$UAVS3D_PC"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           pkg-config --modversion xavs2
           pkg-config --modversion davs2
