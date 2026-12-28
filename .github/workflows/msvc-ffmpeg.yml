@@ -214,6 +214,7 @@ jobs:
             --enable-libxavs2 \
             --enable-libdavs2 \
             --enable-libuavs3d \
+            --pkg-config=pkg-config \
             --pkg-config-flags=--static \
             --extra-cflags="-DXAVS2_STATIC -DDAVS2_STATIC" \
             2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-configure.log"
