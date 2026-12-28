@@ -1,0 +1,283 @@
+name: Build FFmpeg 9.1 with AVS2 and AVS3 (MSVC)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/msvc-ffmpeg.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows x64 static FFmpeg with AVS codecs
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          update: true
+          install: make pkgconf diffutils
+          path-type: inherit
+
+      - name: Install pinned NASM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:RUNNER_TEMP\nasm-2.16.03-win64.zip"
+          Invoke-WebRequest -Uri "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\nasm-2.16.03" -Force
+          $nasmDir = "$env:RUNNER_TEMP\nasm-2.16.03\nasm-2.16.03"
+          if (-not (Test-Path "$nasmDir\nasm.exe")) { throw "Pinned NASM executable not found" }
+          Add-Content $env:GITHUB_PATH $nasmDir
+          & "$nasmDir\nasm.exe" -v
+
+      - name: Fetch upstream codec sources and record revisions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force sources | Out-Null
+          git clone --depth 1 https://github.com/pkuvcl/xavs2.git sources/xavs2
+          git clone --depth 1 https://github.com/pkuvcl/davs2.git sources/davs2
+          git clone --depth 1 https://github.com/uavs3/uavs3d.git sources/uavs3d
+          git clone --depth 1 --branch n9.1 https://git.ffmpeg.org/ffmpeg.git sources/ffmpeg
+          @(
+            "xavs2 $(git -C sources/xavs2 rev-parse HEAD)"
+            "davs2 $(git -C sources/davs2 rev-parse HEAD)"
+            "uavs3d $(git -C sources/uavs3d rev-parse HEAD)"
+            "ffmpeg $(git -C sources/ffmpeg rev-parse HEAD)"
+          ) | Set-Content -Encoding utf8 source-revisions.txt
+          Copy-Item "$env:RUNNER_TEMP\nasm-2.16.03\nasm-2.16.03\nasm.exe" sources/xavs2/build/vs2013/nasm.exe -Force
+
+      - name: Configure AVS2 upstream projects for static linking
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $items = @(
+            @{ Name='xavs2'; Header='sources/xavs2/source/xavs2.h'; Macro='XAVS2_STATIC'; Export='XAVS2_EXPORTS'; Api='XAVS2_API'; Projects=@('sources/xavs2/build/vs2013/libxavs2.vcxproj','sources/xavs2/build/vs2013/xavs2.vcxproj') },
+            @{ Name='davs2'; Header='sources/davs2/source/davs2.h'; Macro='DAVS2_STATIC'; Export='DAVS2_EXPORTS'; Api='DAVS2_API'; Projects=@('sources/davs2/build/vs2013/libdavs2.vcxproj','sources/davs2/build/vs2013/davs2.vcxproj') }
+          )
+          foreach ($item in $items) {
+            $libProject = $item.Projects[0]
+            $xml = [IO.File]::ReadAllText($libProject)
+            $count = ([regex]::Matches($xml, '<ConfigurationType>DynamicLibrary</ConfigurationType>')).Count
+            if ($count -ne 4) { throw "Expected four DLL configurations in $libProject, found $count" }
+            $xml = $xml.Replace('<ConfigurationType>DynamicLibrary</ConfigurationType>', '<ConfigurationType>StaticLibrary</ConfigurationType>')
+            [IO.File]::WriteAllText($libProject, $xml, [Text.UTF8Encoding]::new($false))
+
+            $headerText = [IO.File]::ReadAllText($item.Header)
+            $needle = "#ifdef $($item.Export)"
+            if (-not $headerText.Contains($needle)) { throw "API export block not found in $($item.Header)" }
+            $replacement = "#if defined($($item.Macro))" + [Environment]::NewLine + "#  define $($item.Api)" + [Environment]::NewLine + "#elif defined($($item.Export))"
+            $headerText = $headerText.Replace($needle, $replacement)
+            [IO.File]::WriteAllText($item.Header, $headerText, [Text.UTF8Encoding]::new($false))
+
+            foreach ($project in $item.Projects) {
+              $projectText = [IO.File]::ReadAllText($project)
+              $n = ([regex]::Matches($projectText, '<PreprocessorDefinitions>')).Count
+              if ($n -lt 1) { throw "No PreprocessorDefinitions found in $project" }
+              $projectText = [regex]::Replace($projectText, '<PreprocessorDefinitions>(.*?)</PreprocessorDefinitions>', { param($m) '<PreprocessorDefinitions>' + $item.Macro + ';' + $m.Groups[1].Value + '</PreprocessorDefinitions>' })
+              [IO.File]::WriteAllText($project, $projectText, [Text.UTF8Encoding]::new($false))
+            }
+          }
+
+      - name: Build static xavs2 and davs2 libraries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          msbuild sources/xavs2/build/vs2013/xavs2.sln /m /v:minimal /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 2>&1 | Tee-Object -FilePath xavs2-build.log
+          if ($LASTEXITCODE -ne 0) { throw "xavs2 static build failed: $LASTEXITCODE" }
+          msbuild sources/davs2/build/vs2013/DAVS2.sln /m /v:minimal /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 2>&1 | Tee-Object -FilePath davs2-build.log
+          if ($LASTEXITCODE -ne 0) { throw "davs2 static build failed: $LASTEXITCODE" }
+          $xavs = Get-Item sources/xavs2/build/bin/x64_Release/libxavs2.lib
+          $davs = Get-Item sources/davs2/build/bin/x64_Release/libdavs2.lib
+          if ($xavs.Length -lt 1000000) { throw "xavs2.lib is unexpectedly small; static archive was not produced" }
+          if ($davs.Length -lt 1000000) { throw "davs2.lib is unexpectedly small; static archive was not produced" }
+          if (Get-ChildItem sources/xavs2/build/bin/x64_Release -Filter libxavs2.dll -ErrorAction SilentlyContinue) { throw "xavs2 DLL unexpectedly exists in static build" }
+          if (Get-ChildItem sources/davs2/build/bin/x64_Release -Filter libdavs2.dll -ErrorAction SilentlyContinue) { throw "davs2 DLL unexpectedly exists in static build" }
+
+      - name: Build static 10-bit uavs3d
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = 'sources/uavs3d/source/CMakeLists.txt'
+          $s = [IO.File]::ReadAllText($p)
+          $old = @'
+            set_source_files_properties(${DIR_X86_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -msse4.2")
+            set_source_files_properties(${DIR_X86_256_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -mavx2")
+          '@
+          $new = @'
+            if(MSVC)
+              set_source_files_properties(${DIR_X86_SRC} PROPERTIES COMPILE_FLAGS "")
+              set_source_files_properties(${DIR_X86_256_SRC} PROPERTIES COMPILE_FLAGS "/arch:AVX2")
+            else()
+              set_source_files_properties(${DIR_X86_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -msse4.2")
+              set_source_files_properties(${DIR_X86_256_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -mavx2")
+            endif()
+          '@
+          if (-not $s.Contains($old)) { throw "Expected uavs3d compiler flag block not found" }
+          $s = $s.Replace($old, $new)
+          [IO.File]::WriteAllText($p, $s, [Text.UTF8Encoding]::new($false))
+          cmake -S sources/uavs3d/source -B build/uavs3d-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$env:GITHUB_WORKSPACE\prefix" -DCOMPILE_10BIT=1 -DBUILD_SHARED_LIBS=OFF '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' 2>&1 | Tee-Object -FilePath uavs3d-configure.log
+          if ($LASTEXITCODE -ne 0) { throw "uavs3d configure failed: $LASTEXITCODE" }
+          cmake --build build/uavs3d-msvc --config Release --parallel 2 2>&1 | Tee-Object -FilePath uavs3d-build.log
+          if ($LASTEXITCODE -ne 0) { throw "uavs3d build failed: $LASTEXITCODE" }
+          cmake --install build/uavs3d-msvc --config Release
+          if (-not (Test-Path prefix/lib/uavs3d.lib)) { throw "uavs3d static library missing" }
+
+      - name: Stage codec libraries and headers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force prefix/include,prefix/lib,prefix/lib/pkgconfig | Out-Null
+          Copy-Item sources/xavs2/source/xavs2.h prefix/include/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2.lib,prefix/lib/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2asm.lib,prefix/lib/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2intrin_avx.lib,prefix/lib/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2intrin_sse.lib,prefix/lib/
+          Copy-Item sources/davs2/source/davs2.h prefix/include/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2.lib,prefix/lib/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_asm.lib,prefix/lib/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_intrin_avx.lib,prefix/lib/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_intrin_sse.lib,prefix/lib/
+          Get-ChildItem prefix -Recurse -Include *.lib,*.h,*.pc | Select-Object FullName,Length | Format-Table -AutoSize | Out-String | Tee-Object -FilePath staged-codecs.txt
+
+      - name: Write pkg-config files for MSVC static libraries
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          PREFIX="$(cygpath -u "$GITHUB_WORKSPACE/prefix")"
+          mkdir -p "$PREFIX/lib/pkgconfig"
+          cat > "$PREFIX/lib/pkgconfig/xavs2.pc" <<'EOF'
+          prefix=@PREFIX@
+          exec_prefix=${prefix}
+          libdir=${exec_prefix}/lib
+          includedir=${prefix}/include
+
+          Name: xavs2
+          Description: AVS2 encoder static library
+          Version: 1.3.0
+          Libs: -L${libdir} -lxavs2 -lxavs2asm -lxavs2intrin_avx -lxavs2intrin_sse -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbcpp32
+          Cflags: -I${includedir} -DXAVS2_STATIC
+          EOF
+          cat > "$PREFIX/lib/pkgconfig/davs2.pc" <<'EOF'
+          prefix=@PREFIX@
+          exec_prefix=${prefix}
+          libdir=${exec_prefix}/lib
+          includedir=${prefix}/include
+
+          Name: davs2
+          Description: AVS2 decoder static library
+          Version: 1.6.0
+          Libs: -L${libdir} -ldavs2 -ldavs2_asm -ldavs2_intrin_sse -ldavs2_intrin_avx -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbcpp32
+          Cflags: -I${includedir} -DDAVS2_STATIC
+          EOF
+          sed -i "s|@PREFIX@|$PREFIX|" "$PREFIX/lib/pkgconfig/xavs2.pc" "$PREFIX/lib/pkgconfig/davs2.pc"
+          UAVS3D_PC="$PREFIX/lib/pkgconfig/uavs3d.pc"
+          test -f "$UAVS3D_PC"
+          sed -i "s|^prefix=.*|prefix=$PREFIX|" "$UAVS3D_PC"
+          sed -i 's/ -lm//g; s/ -lpthread//g' "$UAVS3D_PC"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          pkg-config --modversion xavs2
+          pkg-config --modversion davs2
+          pkg-config --modversion uavs3d
+          pkg-config --static --libs xavs2 davs2 uavs3d
+
+      - name: Configure and build FFmpeg 9.1 with all three AVS libraries
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/sources/ffmpeg"
+          export PREFIX="$(cygpath -u "$GITHUB_WORKSPACE/prefix")"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          ./configure \
+            --toolchain=msvc \
+            --arch=x86_64 \
+            --target-os=win64 \
+            --prefix="$(cygpath -u "$GITHUB_WORKSPACE/package")" \
+            --enable-gpl \
+            --enable-static \
+            --disable-shared \
+            --disable-autodetect \
+            --disable-doc \
+            --disable-debug \
+            --disable-ffplay \
+            --enable-libxavs2 \
+            --enable-libdavs2 \
+            --enable-libuavs3d \
+            --pkg-config-flags=--static \
+            --extra-cflags="-DXAVS2_STATIC -DDAVS2_STATIC" \
+            2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-configure.log"
+          make -j2 2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-build.log"
+          make install 2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-install.log"
+
+      - name: Verify codec registration and static runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ffmpeg = 'package/bin/ffmpeg.exe'
+          $ffprobe = 'package/bin/ffprobe.exe'
+          if (-not (Test-Path $ffmpeg)) { throw "ffmpeg.exe was not installed" }
+          if (-not (Test-Path $ffprobe)) { throw "ffprobe.exe was not installed" }
+          & $ffmpeg -hide_banner -encoders 2>&1 | Tee-Object -FilePath ffmpeg-encoders.txt
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg -encoders failed" }
+          & $ffmpeg -hide_banner -decoders 2>&1 | Tee-Object -FilePath ffmpeg-decoders.txt
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg -decoders failed" }
+          if (-not (Select-String -Path ffmpeg-encoders.txt -Pattern 'libxavs2' -Quiet)) { throw "Missing encoder libxavs2" }
+          if (-not (Select-String -Path ffmpeg-decoders.txt -Pattern 'libdavs2' -Quiet)) { throw "Missing decoder libdavs2" }
+          if (-not (Select-String -Path ffmpeg-decoders.txt -Pattern 'libuavs3d' -Quiet)) { throw "Missing decoder libuavs3d" }
+          & $ffmpeg -hide_banner -h encoder=libxavs2 2>&1 | Tee-Object -FilePath xavs2-encoder-help.txt
+          & $ffmpeg -hide_banner -h decoder=libdavs2 2>&1 | Tee-Object -FilePath davs2-decoder-help.txt
+          & $ffmpeg -hide_banner -h decoder=libuavs3d 2>&1 | Tee-Object -FilePath uavs3d-decoder-help.txt
+          dumpbin /dependents $ffmpeg | Tee-Object -FilePath ffmpeg-dependents.txt
+          if (Select-String -Path ffmpeg-dependents.txt -Pattern 'VCRUNTIME[0-9]*\.dll|MSVCP[0-9]*\.dll' -Quiet) { throw "Dynamic MSVC runtime dependency detected; expected /MT" }
+          & $ffmpeg -version | Set-Content -Encoding utf8 ffmpeg-version.txt
+          & $ffprobe -version | Set-Content -Encoding utf8 ffprobe-version.txt
+
+      - name: Package binaries, manifest, logs, and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item package/bin/ffmpeg.exe,package/bin/ffprobe.exe dist/
+          Copy-Item source-revisions.txt,ffmpeg-configure.log,ffmpeg-build.log,ffmpeg-install.log,xavs2-build.log,davs2-build.log,uavs3d-configure.log,uavs3d-build.log,ffmpeg-encoders.txt,ffmpeg-decoders.txt,ffmpeg-dependents.txt,ffmpeg-version.txt,ffprobe-version.txt,staged-codecs.txt dist/
+          @"
+          FFmpeg 9.1 Windows x64 static build
+          AVS2 encoder: libxavs2
+          AVS2 decoder: libdavs2
+          AVS3 decoder: libuavs3d (10-bit enabled)
+          Toolchain: Microsoft Visual C++ 2022, static CRT (/MT)
+          FFmpeg: --enable-static --disable-shared
+          "@ | Set-Content -Encoding utf8 dist/BUILD-INFO.txt
+          Compress-Archive -Path dist/* -DestinationPath ffmpeg-9.1-win64-avs-static.zip -Force
+          Get-FileHash ffmpeg-9.1-win64-avs-static.zip -Algorithm SHA256 | Format-List | Out-String | Set-Content -Encoding utf8 ffmpeg-9.1-win64-avs-static.sha256.txt
+          Get-FileHash dist/ffmpeg.exe,dist/ffprobe.exe -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content -Encoding utf8 dist/BINARY-SHA256.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ffmpeg-9.1-win64-avs-static
+          path: |
+            ffmpeg-9.1-win64-avs-static.zip
+            ffmpeg-9.1-win64-avs-static.sha256.txt
+            ffmpeg-configure.log
+            ffmpeg-build.log
+            ffmpeg-install.log
+            xavs2-build.log
+            davs2-build.log
+            uavs3d-configure.log
+            uavs3d-build.log
+            source-revisions.txt
+            ffmpeg-encoders.txt
+            ffmpeg-decoders.txt
+            ffmpeg-dependents.txt
+          if-no-files-found: warn
