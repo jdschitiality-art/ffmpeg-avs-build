@@ -45,6 +45,9 @@ jobs:
 
           mkdir -p sources
           git clone --depth 1 https://github.com/pkuvcl/xavs2.git sources/xavs2
+          # Minimal ABI-correct callback signature fix for GCC 14+; patch is tracked in this repo.
+          git -C sources/xavs2 apply "$GITHUB_WORKSPACE/patches/xavs2-gcc-callback.patch"
+          git -C sources/xavs2 diff --check
           git clone --depth 1 https://github.com/pkuvcl/davs2.git sources/davs2
           git clone --depth 1 https://github.com/uavs3/uavs3d.git sources/uavs3d
           git clone --depth 1 --branch n9.1 https://git.ffmpeg.org/ffmpeg.git sources/ffmpeg
