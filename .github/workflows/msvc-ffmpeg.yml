@@ -199,6 +199,11 @@ jobs:
           cd "$GITHUB_WORKSPACE/sources/ffmpeg"
           export PREFIX="$(cygpath -u "$GITHUB_WORKSPACE/prefix")"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          echo "pkg-config executable: $(command -v pkg-config)"
+          pkg-config --exists --print-errors "davs2 >= 1.6.0"
+          pkg-config --cflags davs2
+          pkg-config --libs --static davs2
+          grep -n "davs2_decoder_open" "$PREFIX/include/davs2.h"
           ./configure \
             --toolchain=msvc \
             --arch=x86_64 \
@@ -217,7 +222,11 @@ jobs:
             --pkg-config=pkg-config \
             --pkg-config-flags=--static \
             --extra-cflags="-DXAVS2_STATIC -DDAVS2_STATIC" \
-            2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-configure.log"
+            2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-configure.log" || {
+              echo "===== FFmpeg config.log diagnostic tail ====="
+              tail -n 220 ffbuild/config.log || true
+              exit 1
+            }
           make -j2 2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-build.log"
           make install 2>&1 | tee "$GITHUB_WORKSPACE/ffmpeg-install.log"
 
@@ -271,6 +280,7 @@ jobs:
             ffmpeg-9.1-win64-avs-static.zip
             ffmpeg-9.1-win64-avs-static.sha256.txt
             ffmpeg-configure.log
+            sources/ffmpeg/ffbuild/config.log
             ffmpeg-build.log
             ffmpeg-install.log
             xavs2-build.log
