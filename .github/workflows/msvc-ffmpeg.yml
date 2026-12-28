@@ -140,15 +140,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force prefix/include,prefix/lib,prefix/lib/pkgconfig | Out-Null
           Copy-Item sources/xavs2/source/xavs2.h prefix/include/
-          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2.lib,prefix/lib/
-          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2asm.lib,prefix/lib/
-          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2intrin_avx.lib,prefix/lib/
-          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2intrin_sse.lib,prefix/lib/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2.lib -Destination prefix/lib/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2asm.lib -Destination prefix/lib/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2intrin_avx.lib -Destination prefix/lib/
+          Copy-Item sources/xavs2/build/bin/x64_Release/libxavs2intrin_sse.lib -Destination prefix/lib/
           Copy-Item sources/davs2/source/davs2.h prefix/include/
-          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2.lib,prefix/lib/
-          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_asm.lib,prefix/lib/
-          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_intrin_avx.lib,prefix/lib/
-          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_intrin_sse.lib,prefix/lib/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2.lib -Destination prefix/lib/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_asm.lib -Destination prefix/lib/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_intrin_avx.lib -Destination prefix/lib/
+          Copy-Item sources/davs2/build/bin/x64_Release/libdavs2_intrin_sse.lib -Destination prefix/lib/
           Get-ChildItem prefix -Recurse -Include *.lib,*.h,*.pc | Select-Object FullName,Length | Format-Table -AutoSize | Out-String | Tee-Object -FilePath staged-codecs.txt
 
       - name: Write pkg-config files for MSVC static libraries
@@ -166,7 +166,7 @@ jobs:
           Name: xavs2
           Description: AVS2 encoder static library
           Version: 1.3.0
-          Libs: -L${libdir} -lxavs2 -lxavs2asm -lxavs2intrin_avx -lxavs2intrin_sse -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbcpp32
+          Libs: -L${libdir} -lxavs2 -lxavs2asm -lxavs2intrin_avx -lxavs2intrin_sse -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbccp32
           Cflags: -I${includedir} -DXAVS2_STATIC
           EOF
           cat > "$PREFIX/lib/pkgconfig/davs2.pc" <<'EOF'
@@ -178,7 +178,7 @@ jobs:
           Name: davs2
           Description: AVS2 decoder static library
           Version: 1.6.0
-          Libs: -L${libdir} -ldavs2 -ldavs2_asm -ldavs2_intrin_sse -ldavs2_intrin_avx -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbcpp32
+          Libs: -L${libdir} -ldavs2 -ldavs2_asm -ldavs2_intrin_sse -ldavs2_intrin_avx -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbccp32
           Cflags: -I${includedir} -DDAVS2_STATIC
           EOF
           sed -i "s|@PREFIX@|$PREFIX|" "$PREFIX/lib/pkgconfig/xavs2.pc" "$PREFIX/lib/pkgconfig/davs2.pc"
