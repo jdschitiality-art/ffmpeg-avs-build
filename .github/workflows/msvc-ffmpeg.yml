@@ -308,6 +308,93 @@ jobs:
           & $ffprobe -version | Set-Content -Encoding utf8 ffprobe-version.txt
           & $ffplay -version | Set-Content -Encoding utf8 ffplay-version.txt
 
+      - name: Run AVS2 and AVS3 end-to-end sample tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ffmpeg = Join-Path $env:GITHUB_WORKSPACE 'package/bin/ffmpeg.exe'
+          $ffprobe = Join-Path $env:GITHUB_WORKSPACE 'package/bin/ffprobe.exe'
+          $testDir = Join-Path $env:RUNNER_TEMP 'avs-sample-tests'
+          New-Item -ItemType Directory -Force $testDir | Out-Null
+          $report = [System.Collections.Generic.List[string]]::new()
+          $report.Add('AVS2 / AVS3 end-to-end sample test report')
+          $report.Add("FFmpeg: $(& $ffmpeg -version | Select-Object -First 1)")
+          $report.Add('')
+
+          function Download-Sample([string]$Url, [string]$Path) {
+            Invoke-WebRequest -Uri $Url -OutFile $Path
+            if (-not (Test-Path $Path) -or (Get-Item $Path).Length -lt 1000) {
+              throw "Sample download missing or unexpectedly small: $Path"
+            }
+          }
+          function Assert-Md5([string]$Path, [string]$Expected, [string]$Label) {
+            $actual = (Get-FileHash -Path $Path -Algorithm MD5).Hash.ToLowerInvariant()
+            $expected = $Expected.ToLowerInvariant()
+            $report.Add("$Label MD5: $actual")
+            if ($actual -ne $expected) {
+              throw "$Label MD5 mismatch. Expected $expected, got $actual"
+            }
+            $report.Add("$Label: PASS (reference MD5 matched)")
+          }
+          function Assert-Frames([string]$InputPath, [string]$Format, [int]$Minimum, [string]$Label) {
+            $args = @('-v','error')
+            if ($Format) { $args += @('-f',$Format) }
+            $args += @('-count_frames','-select_streams','v:0','-show_entries','stream=nb_read_frames','-of','csv=p=0',$InputPath)
+            $value = (& $ffprobe @args | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0) { throw "$Label ffprobe failed" }
+            $frames = 0
+            if (-not [int]::TryParse("$value".Trim(), [ref]$frames) -or $frames -lt $Minimum) {
+              throw "$Label decoded only $value frames; expected at least $Minimum"
+            }
+            $report.Add("$Label frames: $frames (PASS)")
+          }
+
+          # AVS2 official conformance stream: decode and compare reconstructed YUV MD5.
+          $avs2Url = 'https://raw.githubusercontent.com/pkuvcl/avs2stream/96065ae3d3f940ebad5a0b84251b3cf27ecf201c/ES/BasketballPass_416x240_50_ra/test.avs2'
+          $avs2 = Join-Path $testDir 'avs2-conformance.avs2'
+          $avs2Yuv = Join-Path $testDir 'avs2-conformance.yuv'
+          Download-Sample $avs2Url $avs2
+          & $ffmpeg -hide_banner -v error -f avs2 -i $avs2 -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo $avs2Yuv
+          if ($LASTEXITCODE -ne 0) { throw 'AVS2 conformance sample decode failed' }
+          Assert-Frames $avs2 'avs2' 1 'AVS2 official conformance decode'
+          Assert-Md5 $avs2Yuv '095FB60D8C2BE3442C9D3B5A1C7D8231' 'AVS2 official reconstruction'
+
+          # AVS2 encoder smoke test followed by decoding the generated elementary stream.
+          $generatedAvs2 = Join-Path $testDir 'xavs2-roundtrip.avs2'
+          $generatedYuv = Join-Path $testDir 'xavs2-roundtrip.yuv'
+          & $ffmpeg -hide_banner -v error -f lavfi -i 'testsrc2=size=416x240:rate=25' -frames:v 10 -an -pix_fmt yuv420p -c:v libxavs2 -b:v 1M -f avs2 $generatedAvs2
+          if ($LASTEXITCODE -ne 0) { throw 'AVS2 encoding with libxavs2 failed' }
+          if ((Get-Item $generatedAvs2).Length -lt 1000) { throw 'AVS2 encoder produced an unexpectedly small stream' }
+          & $ffmpeg -hide_banner -v error -f avs2 -i $generatedAvs2 -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo $generatedYuv
+          if ($LASTEXITCODE -ne 0) { throw 'Decoding the libxavs2-generated stream with libdavs2 failed' }
+          Assert-Frames $generatedAvs2 'avs2' 10 'AVS2 encoder/decoder round trip'
+          if ((Get-Item $generatedYuv).Length -eq 0) { throw 'AVS2 round-trip decoder produced an empty YUV file' }
+          $report.Add("AVS2 encoded stream bytes: $((Get-Item $generatedAvs2).Length)")
+          $report.Add("AVS2 round-trip decoded YUV bytes: $((Get-Item $generatedYuv).Length)")
+          $report.Add('AVS2 libxavs2 encode + libdavs2 decode: PASS')
+          $report.Add('')
+
+          # AVS3 official 8-bit and 10-bit conformance streams, with reference YUV hashes.
+          $avs3Cases = @(
+            @{ Name='AVS3 8-bit'; Url='https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/City_1280x720_60_ra/test.avs3'; Md5='df6fff020f1e3e906237ee278c7db069'; Pixel='yuv420p'; ExpectedBitstreamMd5='ce35f65e549f091f042f6a19b8d3da39' },
+            @{ Name='AVS3 10-bit'; Url='https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/MarketPlace_1920x1080_60_10bit_ra/test.avs3'; Md5='ea46707dd7200b23c51878c03e48ff0f'; Pixel='yuv420p10le'; ExpectedBitstreamMd5='f0d4a1172e364958764190bd6da71fe5' }
+          )
+          foreach ($case in $avs3Cases) {
+            $stem = $case.Name.Replace(' ','-')
+            $input = Join-Path $testDir "$stem.avs3"
+            $output = Join-Path $testDir "$stem.yuv"
+            Download-Sample $case.Url $input
+            Assert-Md5 $input $case.ExpectedBitstreamMd5 "$($case.Name) source bitstream"
+            & $ffmpeg -hide_banner -v error -f avs3 -i $input -map 0:v:0 -fps_mode passthrough -pix_fmt $case.Pixel -f rawvideo $output
+            if ($LASTEXITCODE -ne 0) { throw "$($case.Name) decoding failed" }
+            Assert-Frames $input 'avs3' 1 "$($case.Name) decode"
+            Assert-Md5 $output $case.Md5 "$($case.Name) reference reconstruction"
+          }
+          $report.Add('')
+          $report.Add('RESULT: ALL AVS2 / AVS3 END-TO-END TESTS PASSED')
+          $report | Set-Content -Encoding utf8 avs-sample-test-report.txt
+          Get-Content avs-sample-test-report.txt
+
       - name: Package binaries, manifest, logs, and checksums
         shell: pwsh
         run: |
