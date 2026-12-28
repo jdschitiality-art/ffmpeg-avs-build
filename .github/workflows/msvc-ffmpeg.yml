@@ -400,7 +400,7 @@ jobs:
           $report | Set-Content -Encoding utf8 avs-sample-test-report.txt
           Get-Content avs-sample-test-report.txt
 
-      - name: Package binaries, manifest, logs, and checksums
+      - name: Package clean end-user release
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -430,7 +430,6 @@ jobs:
           For AVS2 encoder options:
             ffmpeg -h encoder=libxavs2
           "@ | Set-Content -Encoding utf8 dist/README.txt
-          Get-FileHash dist/ffmpeg.exe,dist/ffprobe.exe,dist/ffplay.exe -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content -Encoding utf8 dist/BINARY-SHA256.txt
 
       - uses: actions/upload-artifact@v4
         if: success()
