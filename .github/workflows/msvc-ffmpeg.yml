@@ -166,7 +166,7 @@ jobs:
           Name: xavs2
           Description: AVS2 encoder static library
           Version: 1.3.0
-          Libs: -L${libdir} -lxavs2 -lxavs2asm -lxavs2intrin_avx -lxavs2intrin_sse -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbccp32
+          Libs: -L${libdir} -llibxavs2 -llibxavs2asm -llibxavs2intrin_avx -llibxavs2intrin_sse -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbccp32
           Cflags: -I${includedir} -DXAVS2_STATIC
           EOF
           cat > "$PREFIX/lib/pkgconfig/davs2.pc" <<'EOF'
@@ -178,7 +178,7 @@ jobs:
           Name: davs2
           Description: AVS2 decoder static library
           Version: 1.6.0
-          Libs: -L${libdir} -ldavs2 -ldavs2_asm -ldavs2_intrin_sse -ldavs2_intrin_avx -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbccp32
+          Libs: -L${libdir} -llibdavs2 -llibdavs2_asm -llibdavs2_intrin_sse -llibdavs2_intrin_avx -lkernel32 -luser32 -lgdi32 -lwinspool -lcomdlg32 -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lodbc32 -lodbccp32
           Cflags: -I${includedir} -DDAVS2_STATIC
           EOF
           sed -i "s|@PREFIX@|$PREFIX|" "$PREFIX/lib/pkgconfig/xavs2.pc" "$PREFIX/lib/pkgconfig/davs2.pc"
