@@ -223,6 +223,21 @@ jobs:
           pkg-config --modversion uavs3d
           pkg-config --static --libs xavs2 davs2 uavs3d
 
+      - name: Build static SDL2 for FFplay
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --depth 1 --branch release-2.32.10 https://github.com/libsdl-org/SDL.git sources/SDL
+          cmake -S sources/SDL -B build/SDL2-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$env:GITHUB_WORKSPACE/prefix" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_FORCE_STATIC_VCRT=ON -DSDL2_DISABLE_SDL2MAIN=ON '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' 2>&1 | Tee-Object -FilePath sdl2-configure.log
+          if ($LASTEXITCODE -ne 0) { throw "SDL2 configure failed: $LASTEXITCODE" }
+          cmake --build build/SDL2-msvc --config Release --parallel 2 2>&1 | Tee-Object -FilePath sdl2-build.log
+          if ($LASTEXITCODE -ne 0) { throw "SDL2 build failed: $LASTEXITCODE" }
+          cmake --install build/SDL2-msvc --config Release
+          if (-not (Test-Path prefix/lib/SDL2-static.lib)) { throw "SDL2 static library missing" }
+          if (-not (Test-Path prefix/lib/pkgconfig/sdl2.pc)) { throw "SDL2 pkg-config file missing" }
+          $pc = [IO.File]::ReadAllText('prefix/lib/pkgconfig/sdl2.pc')
+          if (-not $pc.Contains('-lSDL2-static')) { throw "SDL2 pkg-config file does not select the static MSVC library" }
+
       - name: Configure and build FFmpeg 9.1 with all three AVS libraries
         shell: msys2 {0}
         run: |
@@ -246,7 +261,8 @@ jobs:
             --disable-autodetect \
             --disable-doc \
             --disable-debug \
-            --disable-ffplay \
+            --enable-ffplay \
+            --enable-sdl2 \
             --enable-libxavs2 \
             --enable-libdavs2 \
             --enable-libuavs3d \
@@ -267,8 +283,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ffmpeg = 'package/bin/ffmpeg.exe'
           $ffprobe = 'package/bin/ffprobe.exe'
+          $ffplay = 'package/bin/ffplay.exe'
           if (-not (Test-Path $ffmpeg)) { throw "ffmpeg.exe was not installed" }
           if (-not (Test-Path $ffprobe)) { throw "ffprobe.exe was not installed" }
+          if (-not (Test-Path $ffplay)) { throw "ffplay.exe was not installed" }
           & $ffmpeg -hide_banner -encoders 2>&1 | Tee-Object -FilePath ffmpeg-encoders.txt
           if ($LASTEXITCODE -ne 0) { throw "ffmpeg -encoders failed" }
           & $ffmpeg -hide_banner -decoders 2>&1 | Tee-Object -FilePath ffmpeg-decoders.txt
@@ -279,25 +297,31 @@ jobs:
           & $ffmpeg -hide_banner -h encoder=libxavs2 2>&1 | Tee-Object -FilePath xavs2-encoder-help.txt
           & $ffmpeg -hide_banner -h decoder=libdavs2 2>&1 | Tee-Object -FilePath davs2-decoder-help.txt
           & $ffmpeg -hide_banner -h decoder=libuavs3d 2>&1 | Tee-Object -FilePath uavs3d-decoder-help.txt
-          dumpbin /dependents $ffmpeg | Tee-Object -FilePath ffmpeg-dependents.txt
-          if (Select-String -Path ffmpeg-dependents.txt -Pattern 'VCRUNTIME[0-9]*\.dll|MSVCP[0-9]*\.dll' -Quiet) { throw "Dynamic MSVC runtime dependency detected; expected /MT" }
+          foreach ($binary in @($ffmpeg, $ffprobe, $ffplay)) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($binary)
+            $depsFile = "$name-dependents.txt"
+            dumpbin /dependents $binary | Tee-Object -FilePath $depsFile
+            if (Select-String -Path $depsFile -Pattern 'VCRUNTIME[0-9]*\.dll|MSVCP[0-9]*\.dll|SDL2\.dll' -Quiet) { throw "Dynamic runtime or SDL2 DLL dependency detected in $binary" }
+          }
           & $ffmpeg -version | Set-Content -Encoding utf8 ffmpeg-version.txt
           & $ffprobe -version | Set-Content -Encoding utf8 ffprobe-version.txt
+          & $ffplay -version | Set-Content -Encoding utf8 ffplay-version.txt
 
       - name: Package binaries, manifest, logs, and checksums
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item package/bin/ffmpeg.exe,package/bin/ffprobe.exe dist/
-          Copy-Item source-revisions.txt,ffmpeg-configure.log,ffmpeg-build.log,ffmpeg-install.log,xavs2-build.log,davs2-build.log,uavs3d-configure.log,uavs3d-build.log,ffmpeg-encoders.txt,ffmpeg-decoders.txt,ffmpeg-dependents.txt,ffmpeg-version.txt,ffprobe-version.txt,staged-codecs.txt dist/
+          Copy-Item package/bin/ffmpeg.exe,package/bin/ffprobe.exe,package/bin/ffplay.exe dist/
+          Copy-Item source-revisions.txt,ffmpeg-configure.log,ffmpeg-build.log,ffmpeg-install.log,xavs2-build.log,davs2-build.log,uavs3d-configure.log,uavs3d-build.log,ffmpeg-encoders.txt,ffmpeg-decoders.txt,ffmpeg-dependents.txt,ffmpeg-version.txt,ffprobe-version.txt,ffplay-version.txt,ffmpeg-dependents.txt,ffprobe-dependents.txt,ffplay-dependents.txt,sdl2-configure.log,sdl2-build.log,staged-codecs.txt dist/
           @"
           FFmpeg 9.1 Windows x64 static build
           AVS2 encoder: libxavs2
           AVS2 decoder: libdavs2
           AVS3 decoder: libuavs3d (10-bit enabled)
           Toolchain: Microsoft Visual C++ 2022, static CRT (/MT)
-          FFmpeg: --enable-static --disable-shared
+          FFmpeg: --enable-static --disable-shared --enable-ffplay --enable-sdl2
+          SDL2: 2.32.10 static library, /MT
           "@ | Set-Content -Encoding utf8 dist/BUILD-INFO.txt
           Compress-Archive -Path dist/* -DestinationPath ffmpeg-9.1-win64-avs-static.zip -Force
           Get-FileHash ffmpeg-9.1-win64-avs-static.zip -Algorithm SHA256 | Format-List | Out-String | Set-Content -Encoding utf8 ffmpeg-9.1-win64-avs-static.sha256.txt
@@ -322,4 +346,8 @@ jobs:
             ffmpeg-encoders.txt
             ffmpeg-decoders.txt
             ffmpeg-dependents.txt
+            ffprobe-dependents.txt
+            ffplay-dependents.txt
+            sdl2-configure.log
+            sdl2-build.log
           if-no-files-found: warn
