@@ -334,13 +334,13 @@ jobs:
             if ($actual -ne $expected) {
               throw "$Label MD5 mismatch. Expected $expected, got $actual"
             }
-            $report.Add("$Label: PASS (reference MD5 matched)")
+            $report.Add("${Label}: PASS (reference MD5 matched)")
           }
           function Assert-Frames([string]$InputPath, [string]$Format, [int]$Minimum, [string]$Label) {
-            $args = @('-v','error')
-            if ($Format) { $args += @('-f',$Format) }
-            $args += @('-count_frames','-select_streams','v:0','-show_entries','stream=nb_read_frames','-of','csv=p=0',$InputPath)
-            $value = (& $ffprobe @args | Select-Object -First 1)
+            $ffprobeArgs = @('-v','error')
+            if ($Format) { $ffprobeArgs += @('-f',$Format) }
+            $ffprobeArgs += @('-count_frames','-select_streams','v:0','-show_entries','stream=nb_read_frames','-of','csv=p=0',$InputPath)
+            $value = (& $ffprobe @ffprobeArgs | Select-Object -First 1)
             if ($LASTEXITCODE -ne 0) { throw "$Label ffprobe failed" }
             $frames = 0
             if (-not [int]::TryParse("$value".Trim(), [ref]$frames) -or $frames -lt $Minimum) {
@@ -438,4 +438,5 @@ jobs:
             ffplay-dependents.txt
             sdl2-configure.log
             sdl2-build.log
+            avs-sample-test-report.txt
           if-no-files-found: warn
