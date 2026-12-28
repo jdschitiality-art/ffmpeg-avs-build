@@ -313,7 +313,6 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ffmpeg = Join-Path $env:GITHUB_WORKSPACE 'package/bin/ffmpeg.exe'
-          $ffprobe = Join-Path $env:GITHUB_WORKSPACE 'package/bin/ffprobe.exe'
           $testDir = Join-Path $env:RUNNER_TEMP 'avs-sample-tests'
           New-Item -ItemType Directory -Force $testDir | Out-Null
           $report = [System.Collections.Generic.List[string]]::new()
@@ -336,17 +335,23 @@ jobs:
             }
             $report.Add("${Label}: PASS (reference MD5 matched)")
           }
-          function Assert-Frames([string]$InputPath, [string]$Format, [int]$Minimum, [string]$Label) {
-            $ffprobeArgs = @('-v','error')
-            if ($Format) { $ffprobeArgs += @('-f',$Format) }
-            $ffprobeArgs += @('-count_frames','-select_streams','v:0','-show_entries','stream=nb_read_frames','-of','csv=p=0',$InputPath)
-            $value = (& $ffprobe @ffprobeArgs | Select-Object -First 1)
-            if ($LASTEXITCODE -ne 0) { throw "$Label ffprobe failed" }
-            $frames = 0
-            if (-not [int]::TryParse("$value".Trim(), [ref]$frames) -or $frames -lt $Minimum) {
-              throw "$Label decoded only $value frames; expected at least $Minimum"
+          function Assert-RawFrames([string]$Path, [int]$Width, [int]$Height, [string]$PixelFormat, [int]$Minimum, [string]$Label) {
+            if (-not (Test-Path $Path)) { throw "$Label raw output is missing: $Path" }
+            [long]$bytesPerFrame = [long]$Width * [long]$Height * 3 / 2
+            if ($PixelFormat -eq 'yuv420p10le') {
+              $bytesPerFrame = [long]$Width * [long]$Height * 3
+            } elseif ($PixelFormat -ne 'yuv420p') {
+              throw "$Label has unsupported raw pixel format: $PixelFormat"
             }
-            $report.Add("$Label frames: $frames (PASS)")
+            [long]$bytes = (Get-Item $Path).Length
+            if ($bytes -le 0 -or ($bytes % $bytesPerFrame) -ne 0) {
+              throw "$Label raw output size $bytes is not a positive whole number of $bytesPerFrame-byte frames"
+            }
+            [long]$frames = $bytes / $bytesPerFrame
+            if ($frames -lt $Minimum) {
+              throw "$Label decoded only $frames frames; expected at least $Minimum"
+            }
+            $report.Add("$Label frames: $frames (PASS; $bytes bytes, $bytesPerFrame bytes/frame)")
           }
 
           # AVS2 official conformance stream: decode and compare reconstructed YUV MD5.
@@ -356,7 +361,7 @@ jobs:
           Download-Sample $avs2Url $avs2
           & $ffmpeg -hide_banner -v error -f avs2 -i $avs2 -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo $avs2Yuv
           if ($LASTEXITCODE -ne 0) { throw 'AVS2 conformance sample decode failed' }
-          Assert-Frames $avs2 'avs2' 1 'AVS2 official conformance decode'
+          Assert-RawFrames $avs2Yuv 416 240 'yuv420p' 1 'AVS2 official conformance decode'
           Assert-Md5 $avs2Yuv '095FB60D8C2BE3442C9D3B5A1C7D8231' 'AVS2 official reconstruction'
 
           # AVS2 encoder smoke test followed by decoding the generated elementary stream.
@@ -367,7 +372,7 @@ jobs:
           if ((Get-Item $generatedAvs2).Length -lt 1000) { throw 'AVS2 encoder produced an unexpectedly small stream' }
           & $ffmpeg -hide_banner -v error -f avs2 -i $generatedAvs2 -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -f rawvideo $generatedYuv
           if ($LASTEXITCODE -ne 0) { throw 'Decoding the libxavs2-generated stream with libdavs2 failed' }
-          Assert-Frames $generatedAvs2 'avs2' 10 'AVS2 encoder/decoder round trip'
+          Assert-RawFrames $generatedYuv 416 240 'yuv420p' 10 'AVS2 encoder/decoder round trip'
           if ((Get-Item $generatedYuv).Length -eq 0) { throw 'AVS2 round-trip decoder produced an empty YUV file' }
           $report.Add("AVS2 encoded stream bytes: $((Get-Item $generatedAvs2).Length)")
           $report.Add("AVS2 round-trip decoded YUV bytes: $((Get-Item $generatedYuv).Length)")
@@ -376,8 +381,8 @@ jobs:
 
           # AVS3 official 8-bit and 10-bit conformance streams, with reference YUV hashes.
           $avs3Cases = @(
-            @{ Name='AVS3 8-bit'; Url='https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/City_1280x720_60_ra/test.avs3'; Md5='df6fff020f1e3e906237ee278c7db069'; Pixel='yuv420p'; ExpectedBitstreamMd5='ce35f65e549f091f042f6a19b8d3da39' },
-            @{ Name='AVS3 10-bit'; Url='https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/MarketPlace_1920x1080_60_10bit_ra/test.avs3'; Md5='ea46707dd7200b23c51878c03e48ff0f'; Pixel='yuv420p10le'; ExpectedBitstreamMd5='f0d4a1172e364958764190bd6da71fe5' }
+            @{ Name='AVS3 8-bit'; Url='https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/City_1280x720_60_ra/test.avs3'; Md5='df6fff020f1e3e906237ee278c7db069'; Pixel='yuv420p'; Width=1280; Height=720; ExpectedBitstreamMd5='ce35f65e549f091f042f6a19b8d3da39' },
+            @{ Name='AVS3 10-bit'; Url='https://raw.githubusercontent.com/uavs3/avs3stream/e9fcc4eac77061213c8fb07c87a8a1106fb66fe8/ES/MarketPlace_1920x1080_60_10bit_ra/test.avs3'; Md5='ea46707dd7200b23c51878c03e48ff0f'; Pixel='yuv420p10le'; Width=1920; Height=1080; ExpectedBitstreamMd5='f0d4a1172e364958764190bd6da71fe5' }
           )
           foreach ($case in $avs3Cases) {
             $stem = $case.Name.Replace(' ','-')
@@ -387,7 +392,7 @@ jobs:
             Assert-Md5 $input $case.ExpectedBitstreamMd5 "$($case.Name) source bitstream"
             & $ffmpeg -hide_banner -v error -f avs3 -i $input -map 0:v:0 -fps_mode passthrough -pix_fmt $case.Pixel -f rawvideo $output
             if ($LASTEXITCODE -ne 0) { throw "$($case.Name) decoding failed" }
-            Assert-Frames $input 'avs3' 1 "$($case.Name) decode"
+            Assert-RawFrames $output $case.Width $case.Height $case.Pixel 1 "$($case.Name) decode"
             Assert-Md5 $output $case.Md5 "$($case.Name) reference reconstruction"
           }
           $report.Add('')
@@ -401,7 +406,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item package/bin/ffmpeg.exe,package/bin/ffprobe.exe,package/bin/ffplay.exe dist/
-          Copy-Item source-revisions.txt,ffmpeg-configure.log,ffmpeg-build.log,ffmpeg-install.log,xavs2-build.log,davs2-build.log,uavs3d-configure.log,uavs3d-build.log,ffmpeg-encoders.txt,ffmpeg-decoders.txt,ffmpeg-dependents.txt,ffmpeg-version.txt,ffprobe-version.txt,ffplay-version.txt,ffmpeg-dependents.txt,ffprobe-dependents.txt,ffplay-dependents.txt,sdl2-configure.log,sdl2-build.log,staged-codecs.txt dist/
+          Copy-Item source-revisions.txt,avs-sample-test-report.txt,ffmpeg-configure.log,ffmpeg-build.log,ffmpeg-install.log,xavs2-build.log,davs2-build.log,uavs3d-configure.log,uavs3d-build.log,ffmpeg-encoders.txt,ffmpeg-decoders.txt,ffmpeg-dependents.txt,ffmpeg-version.txt,ffprobe-version.txt,ffplay-version.txt,ffmpeg-dependents.txt,ffprobe-dependents.txt,ffplay-dependents.txt,sdl2-configure.log,sdl2-build.log,staged-codecs.txt dist/
           @"
           FFmpeg 9.1 Windows x64 static build
           AVS2 encoder: libxavs2
