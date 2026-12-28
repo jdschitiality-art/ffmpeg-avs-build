@@ -4,7 +4,7 @@ on:
   push:
     branches: [msvc-probe-diagnostics]
     paths:
-      - ".github/workflows/msvc-probe.yml"
+      - ".github/workflows/msvc-diagnostic.yml"
   workflow_dispatch:
 
 permissions:
