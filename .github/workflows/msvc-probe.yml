@@ -20,14 +20,23 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Install NASM and YASM
+      - name: Install pinned NASM
         shell: pwsh
-        run: choco install nasm yasm -y --no-progress
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:RUNNER_TEMP\\nasm-2.16.03-win64.zip"
+          Invoke-WebRequest -Uri "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\\nasm-2.16.03" -Force
+          $nasmDir = "$env:RUNNER_TEMP\\nasm-2.16.03\\nasm-2.16.03"
+          if (-not (Test-Path "$nasmDir\\nasm.exe")) { throw "Pinned NASM executable not found" }
+          Add-Content $env:GITHUB_PATH $nasmDir
+          & "$nasmDir\\nasm.exe" -v
       - name: Clone upstream xavs2
         shell: pwsh
         run: |
           git clone --depth 1 https://github.com/pkuvcl/xavs2.git sources/xavs2
           git -C sources/xavs2 rev-parse HEAD | Tee-Object -FilePath xavs2-commit.txt
+          Copy-Item "$env:RUNNER_TEMP\\nasm-2.16.03\\nasm-2.16.03\\nasm.exe" sources/xavs2/build/vs2013/nasm.exe -Force
       - name: Diagnose upstream NASM invocation
         shell: pwsh
         run: |
@@ -64,9 +73,17 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Install NASM
+      - name: Install pinned NASM
         shell: pwsh
-        run: choco install nasm -y --no-progress
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:RUNNER_TEMP\\nasm-2.16.03-win64.zip"
+          Invoke-WebRequest -Uri "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\\nasm-2.16.03" -Force
+          $nasmDir = "$env:RUNNER_TEMP\\nasm-2.16.03\\nasm-2.16.03"
+          if (-not (Test-Path "$nasmDir\\nasm.exe")) { throw "Pinned NASM executable not found" }
+          Add-Content $env:GITHUB_PATH $nasmDir
+          & "$nasmDir\\nasm.exe" -v
       - name: Clone upstream davs2
         shell: pwsh
         run: |
@@ -144,7 +161,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake -S sources/uavs3d/source -B build/uavs3d-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix" -DCOMPILE_10BIT=1 -DBUILD_SHARED_LIBS=OFF 2>&1 | Tee-Object -FilePath uavs3d-configure.log
+          cmake -S sources/uavs3d/source -B build/uavs3d-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix" -DCOMPILE_10BIT=1 -DBUILD_SHARED_LIBS=OFF '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' 2>&1 | Tee-Object -FilePath uavs3d-configure.log
           if ($LASTEXITCODE -ne 0) { throw "uavs3d CMake configure failed: $LASTEXITCODE" }
           cmake --build build/uavs3d-msvc --config Release --parallel 2>&1 | Tee-Object -FilePath uavs3d-build.log
           if ($LASTEXITCODE -ne 0) { throw "uavs3d MSVC build failed: $LASTEXITCODE" }
