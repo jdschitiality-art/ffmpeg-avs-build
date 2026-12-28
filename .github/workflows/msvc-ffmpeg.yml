@@ -406,27 +406,45 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item package/bin/ffmpeg.exe,package/bin/ffprobe.exe,package/bin/ffplay.exe dist/
-          Copy-Item source-revisions.txt,avs-sample-test-report.txt,ffmpeg-configure.log,ffmpeg-build.log,ffmpeg-install.log,xavs2-build.log,davs2-build.log,uavs3d-configure.log,uavs3d-build.log,ffmpeg-encoders.txt,ffmpeg-decoders.txt,ffmpeg-dependents.txt,ffmpeg-version.txt,ffprobe-version.txt,ffplay-version.txt,ffmpeg-dependents.txt,ffprobe-dependents.txt,ffplay-dependents.txt,sdl2-configure.log,sdl2-build.log,staged-codecs.txt dist/
           @"
-          FFmpeg 9.1 Windows x64 static build
-          AVS2 encoder: libxavs2
-          AVS2 decoder: libdavs2
-          AVS3 decoder: libuavs3d (10-bit enabled)
-          Toolchain: Microsoft Visual C++ 2022, static CRT (/MT)
-          FFmpeg: --enable-static --disable-shared --enable-ffplay --enable-sdl2
-          SDL2: 2.32.10 static library, /MT
-          "@ | Set-Content -Encoding utf8 dist/BUILD-INFO.txt
-          Compress-Archive -Path dist/* -DestinationPath ffmpeg-9.1-win64-avs-static.zip -Force
-          Get-FileHash ffmpeg-9.1-win64-avs-static.zip -Algorithm SHA256 | Format-List | Out-String | Set-Content -Encoding utf8 ffmpeg-9.1-win64-avs-static.sha256.txt
-          Get-FileHash dist/ffmpeg.exe,dist/ffprobe.exe -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content -Encoding utf8 dist/BINARY-SHA256.txt
+          FFmpeg 9.1 Windows x64 — AVS edition
+          
+          Included programs:
+          - ffmpeg.exe
+          - ffprobe.exe
+          - ffplay.exe
+
+          Included AVS support:
+          - AVS2 encoding: libxavs2
+          - AVS2 decoding: libdavs2
+          - AVS3 decoding: libuavs3d (8-bit and 10-bit tested)
+
+          Static build: MSVC /MT; SDL2 is statically linked.
+          No separate SDL2.dll or MSVC runtime DLL is required.
+          
+          Usage: open Command Prompt in this folder and run:
+            ffmpeg -version
+            ffprobe -version
+            ffplay input.avs3
+
+          For AVS2 encoder options:
+            ffmpeg -h encoder=libxavs2
+          "@ | Set-Content -Encoding utf8 dist/README.txt
+          Get-FileHash dist/ffmpeg.exe,dist/ffprobe.exe,dist/ffplay.exe -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content -Encoding utf8 dist/BINARY-SHA256.txt
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: FFmpeg-9.1-Windows-x64-AVS-READY-TO-USE
+          path: dist/*
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ffmpeg-9.1-win64-avs-static
+          name: FFmpeg-9.1-AVS-BUILD-LOGS-AND-TEST-REPORTS
           path: |
-            ffmpeg-9.1-win64-avs-static.zip
-            ffmpeg-9.1-win64-avs-static.sha256.txt
+            source-revisions.txt
             ffmpeg-configure.log
             sources/ffmpeg/ffbuild/config.log
             ffmpeg-build.log
@@ -435,12 +453,15 @@ jobs:
             davs2-build.log
             uavs3d-configure.log
             uavs3d-build.log
-            source-revisions.txt
+            staged-codecs.txt
             ffmpeg-encoders.txt
             ffmpeg-decoders.txt
             ffmpeg-dependents.txt
             ffprobe-dependents.txt
             ffplay-dependents.txt
+            ffmpeg-version.txt
+            ffprobe-version.txt
+            ffplay-version.txt
             sdl2-configure.log
             sdl2-build.log
             avs-sample-test-report.txt
