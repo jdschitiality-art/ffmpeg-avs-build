@@ -24,6 +24,7 @@ jobs:
           install: >-
             base-devel
             git
+            python
             mingw-w64-x86_64-toolchain
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
@@ -45,9 +46,38 @@ jobs:
 
           mkdir -p sources
           git clone --depth 1 https://github.com/pkuvcl/xavs2.git sources/xavs2
-          # Minimal ABI-correct callback signature fix for GCC 14+; patch is tracked in this repo.
-          git -C sources/xavs2 apply "$GITHUB_WORKSPACE/patches/xavs2-gcc-callback.patch"
+          # Apply narrowly-scoped, verified source edits. Fail if upstream changed unexpectedly.
+          python - <<'PY'
+          from pathlib import Path
+
+          edits = {
+              Path("sources/xavs2/source/encoder/encoder.c"): [
+                  (
+                      "static void *encoder_aec_encode_one_frame(xavs2_t *h)\\n{",
+                      "static void *encoder_aec_encode_one_frame(void *arg)\\n{\\n    xavs2_t *h = (xavs2_t *)arg;"
+                  )
+              ],
+              Path("sources/xavs2/source/encoder/parameters.c"): [
+                  (
+                      "static char *xavs2_get_configs(int argc, const char * const *argv)",
+                      "static char *xavs2_get_configs(int argc, char * const *argv)"
+                  )
+              ],
+          }
+
+          for path, replacements in edits.items():
+              source = path.read_text(encoding="utf-8")
+              for old, new in replacements:
+                  count = source.count(old)
+                  if count != 1:
+                      raise SystemExit(f"Expected exactly one match in {path}: {old!r}; found {count}")
+                  source = source.replace(old, new, 1)
+              path.write_text(source, encoding="utf-8", newline="\\n")
+              print(f"Applied and verified source compatibility edits: {path}")
+
+          PY
           git -C sources/xavs2 diff --check
+          git -C sources/xavs2 diff -- source/encoder/encoder.c source/encoder/parameters.c
           git clone --depth 1 https://github.com/pkuvcl/davs2.git sources/davs2
           git clone --depth 1 https://github.com/uavs3/uavs3d.git sources/uavs3d
           git clone --depth 1 --branch n9.1 https://git.ffmpeg.org/ffmpeg.git sources/ffmpeg
