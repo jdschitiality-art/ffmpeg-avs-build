@@ -1,28 +1,14 @@
 diff --git a/source/encoder/encoder.c b/source/encoder/encoder.c
-index 0000000..0000000 100644
 --- a/source/encoder/encoder.c
 +++ b/source/encoder/encoder.c
-@@ -630,7 +630,8 @@
- /* ---------------------------------------------------------------------------
-  * the aec encoding
-  */
+@@ -633 +633 @@
 -static void *encoder_aec_encode_one_frame(xavs2_t *h)
 +static void *encoder_aec_encode_one_frame(void *arg)
- {
+@@ -634,0 +635 @@
 +    xavs2_t *h = (xavs2_t *)arg;
-     aec_t            aec;
-     frame_info_t    *frame = h->frameinfo;
-
 diff --git a/source/encoder/parameters.c b/source/encoder/parameters.c
-index 0000000..0000000 100644
 --- a/source/encoder/parameters.c
 +++ b/source/encoder/parameters.c
-@@ -528,7 +528,7 @@
-  *          : the file size must be
-  *          : less than 2M bytes
-  * ---------------------------------------------------------------------------
-  */
+@@ -531 +531 @@
 -static char *xavs2_get_configs(int argc, const char * const *argv)
 +static char *xavs2_get_configs(int argc, char * const *argv)
- {
-     const int size_file_max = 1 << 20; // 1MB
