@@ -2,8 +2,6 @@ name: Build FFmpeg 9.1 with AVS2/AVS3
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
