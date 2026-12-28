@@ -124,7 +124,7 @@ jobs:
             if (-not $sourceText.StartsWith($needle)) { throw "CMake minimum version declaration is not first" }
             $sourceText = $sourceText.Replace($needle, $needle + "`r`nproject(uavs3d C CXX)")
           }
-          if (-not [regex]::IsMatch($sourceText, '(?m)^cmake_minimum_required\(VERSION 3\.15\)\\r?\\nproject\(uavs3d C CXX\)')) {
+          if (-not [regex]::IsMatch($sourceText, '(?m)^cmake_minimum_required\(VERSION 3\.15\)\r?\nproject\(uavs3d C CXX\)')) {
             throw "CMake policy declaration and explicit project() are not in the required order"
           }
           [IO.File]::WriteAllText($sourceCmake, $sourceText, [Text.UTF8Encoding]::new($false))
