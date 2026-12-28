@@ -228,6 +228,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           git clone --depth 1 --branch release-2.32.10 https://github.com/libsdl-org/SDL.git sources/SDL
+          Add-Content source-revisions.txt "SDL2 $(git -C sources/SDL rev-parse HEAD)"
           cmake -S sources/SDL -B build/SDL2-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$env:GITHUB_WORKSPACE/prefix" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_FORCE_STATIC_VCRT=ON -DSDL2_DISABLE_SDL2MAIN=ON '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' 2>&1 | Tee-Object -FilePath sdl2-configure.log
           if ($LASTEXITCODE -ne 0) { throw "SDL2 configure failed: $LASTEXITCODE" }
           cmake --build build/SDL2-msvc --config Release --parallel 2 2>&1 | Tee-Object -FilePath sdl2-build.log
