@@ -111,24 +111,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $p = 'sources/uavs3d/source/decoder/uavs3d.h'
           $h = [IO.File]::ReadAllText($p)
-          $old = @'
-          #ifdef UAVS3D_EXPORTS
-          #define AVS3D_API __declspec(dllexport)
-          #else
-          #define AVS3D_API __declspec(dllimport)
-          #endif
-          '@
-          $new = @'
-          #if defined(UAVS3D_STATIC)
-          #define AVS3D_API
-          #elif defined(UAVS3D_EXPORTS)
-          #define AVS3D_API __declspec(dllexport)
-          #else
-          #define AVS3D_API __declspec(dllimport)
-          #endif
-          '@
-          if (-not $h.Contains($old)) { throw "uavs3d API declaration block not found" }
-          $h = $h.Replace($old, $new)
+          $pattern = '(?m)^#ifdef UAVS3D_EXPORTS\r?\n#define AVS3D_API __declspec\(dllexport\)\r?\n#else\r?\n#define AVS3D_API __declspec\(dllimport\)\r?\n#endif'
+          $replacement = "#if defined(UAVS3D_STATIC)`n#define AVS3D_API`n#elif defined(UAVS3D_EXPORTS)`n#define AVS3D_API __declspec(dllexport)`n#else`n#define AVS3D_API __declspec(dllimport)`n#endif"
+          if (-not [regex]::IsMatch($h, $pattern)) { throw "uavs3d API declaration block not found (regex)" }
+          $h = [regex]::Replace($h, $pattern, $replacement)
           [IO.File]::WriteAllText($p, $h, [Text.UTF8Encoding]::new($false))
           $p = 'sources/uavs3d/source/CMakeLists.txt'
           $s = [IO.File]::ReadAllText($p)
