@@ -1,0 +1,163 @@
+name: MSVC native build feasibility probe
+
+on:
+  push:
+    branches: [msvc-probe-diagnostics2]
+    paths:
+      - ".github/workflows/msvc-probe-diagnostics2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  xavs2-msvc:
+    name: xavs2 Visual Studio x64 solution
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install NASM and YASM
+        shell: pwsh
+        run: choco install nasm yasm -y --no-progress
+      - name: Clone upstream xavs2
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/pkuvcl/xavs2.git sources/xavs2
+          git -C sources/xavs2 rev-parse HEAD | Tee-Object -FilePath xavs2-commit.txt
+      - name: Diagnose upstream NASM invocation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location sources/xavs2/build/vs2013
+          .\\nasm.exe -v
+          .\\nasm.exe -Xvc -f win64 -o "$env:RUNNER_TEMP\\xavs2-probe.obj" -I"..\\..\\source\\common\\x86/" -DHIGH_BIT_DEPTH=0 -DBIT_DEPTH=8 -DARCH_X86_64=1 "..\\..\\source\\common\\x86\\blockcopy8.asm" 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\\xavs2-nasm-probe.log"
+          if ($LASTEXITCODE -ne 0) { throw "xavs2 direct NASM probe failed: $LASTEXITCODE" }
+          Pop-Location
+      - name: Build upstream x64 solution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          msbuild sources/xavs2/build/vs2013/xavs2.sln /m /v:minimal /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 2>&1 | Tee-Object -FilePath xavs2-build.log
+          if ($LASTEXITCODE -ne 0) { throw "xavs2 MSBuild failed: $LASTEXITCODE" }
+          Get-ChildItem sources/xavs2 -Recurse -Include *.lib,*.dll | Select-Object FullName,Length | Format-Table -AutoSize | Out-String | Tee-Object -FilePath xavs2-artifacts.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msvc-probe-xavs2
+          path: |
+            xavs2-commit.txt
+            xavs2-build.log
+            xavs2-artifacts.txt
+            xavs2-nasm-probe.log
+          if-no-files-found: warn
+
+  davs2-msvc:
+    name: davs2 Visual Studio x64 solution
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install NASM
+        shell: pwsh
+        run: choco install nasm -y --no-progress
+      - name: Clone upstream davs2
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/pkuvcl/davs2.git sources/davs2
+          git -C sources/davs2 rev-parse HEAD | Tee-Object -FilePath davs2-commit.txt
+      - name: Diagnose upstream NASM invocation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Command nasm.exe | Format-List * | Out-String | Tee-Object -FilePath nasm-command.txt
+          nasm.exe -v
+          Push-Location sources/davs2/build/vs2013
+          nasm.exe -Xvc -f win64 -o "$env:RUNNER_TEMP\\davs2-probe.obj" -I"..\\..\\source\\common\\x86/" -DSTACK_ALIGNMENT=32 -DHIGH_BIT_DEPTH=0 -DBIT_DEPTH=8 -DARCH_X86_64=1 "..\\..\\source\\common\\x86\\blockcopy8.asm" 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\\davs2-nasm-probe.log"
+          if ($LASTEXITCODE -ne 0) { throw "davs2 direct NASM probe failed: $LASTEXITCODE" }
+          Pop-Location
+      - name: Build upstream x64 solution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          msbuild sources/davs2/build/vs2013/DAVS2.sln /m /v:minimal /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 2>&1 | Tee-Object -FilePath davs2-build.log
+          if ($LASTEXITCODE -ne 0) { throw "davs2 MSBuild failed: $LASTEXITCODE" }
+          Get-ChildItem sources/davs2 -Recurse -Include *.lib,*.dll | Select-Object FullName,Length | Format-Table -AutoSize | Out-String | Tee-Object -FilePath davs2-artifacts.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msvc-probe-davs2
+          path: |
+            davs2-commit.txt
+            davs2-build.log
+            davs2-artifacts.txt
+            davs2-nasm-probe.log
+            nasm-command.txt
+          if-no-files-found: warn
+
+  uavs3d-msvc:
+    name: uavs3d CMake MSVC x64 static library
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Clone upstream uavs3d
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/uavs3/uavs3d.git sources/uavs3d
+          git -C sources/uavs3d rev-parse HEAD | Tee-Object -FilePath uavs3d-commit.txt
+      - name: Adapt upstream x86 flags for MSVC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = 'sources/uavs3d/source/CMakeLists.txt'
+          $s = [IO.File]::ReadAllText($p)
+          $old = @'
+            set_source_files_properties(${DIR_X86_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -msse4.2")
+            set_source_files_properties(${DIR_X86_256_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -mavx2")
+          '@
+          $new = @'
+            if(MSVC)
+              # SSE4.2 intrinsics are accepted by the x64 MSVC target without a GCC-style -msse4.2 switch.
+              set_source_files_properties(${DIR_X86_SRC} PROPERTIES COMPILE_FLAGS "")
+              set_source_files_properties(${DIR_X86_256_SRC} PROPERTIES COMPILE_FLAGS "/arch:AVX2")
+            else()
+              set_source_files_properties(${DIR_X86_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -msse4.2")
+              set_source_files_properties(${DIR_X86_256_SRC} PROPERTIES COMPILE_FLAGS "${CMAKE_C_FLAGS} -mavx2")
+            endif()
+          '@
+          if (-not $s.Contains($old)) { throw "Expected uavs3d upstream compiler flag block not found; refusing an unverified edit." }
+          $s = $s.Replace($old, $new)
+          [IO.File]::WriteAllText($p, $s, [Text.UTF8Encoding]::new($false))
+          git -C sources/uavs3d diff --check
+          git -C sources/uavs3d diff -- source/CMakeLists.txt | Tee-Object -FilePath uavs3d-msvc-adaptation.patch.txt
+      - name: Configure and build static 10-bit library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S sources/uavs3d/source -B build/uavs3d-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix" -DCOMPILE_10BIT=1 -DBUILD_SHARED_LIBS=OFF 2>&1 | Tee-Object -FilePath uavs3d-configure.log
+          if ($LASTEXITCODE -ne 0) { throw "uavs3d CMake configure failed: $LASTEXITCODE" }
+          cmake --build build/uavs3d-msvc --config Release --parallel 2>&1 | Tee-Object -FilePath uavs3d-build.log
+          if ($LASTEXITCODE -ne 0) { throw "uavs3d MSVC build failed: $LASTEXITCODE" }
+          cmake --install build/uavs3d-msvc --config Release
+          Get-ChildItem prefix -Recurse -Include *.lib,*.dll,*.h | Select-Object FullName,Length | Format-Table -AutoSize | Out-String | Tee-Object -FilePath uavs3d-artifacts.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msvc-probe-uavs3d
+          path: |
+            uavs3d-commit.txt
+            uavs3d-msvc-adaptation.patch.txt
+            uavs3d-configure.log
+            uavs3d-build.log
+            uavs3d-artifacts.txt
+          if-no-files-found: warn
