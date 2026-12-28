@@ -20,14 +20,32 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Install NASM and YASM
+      - name: Install pinned NASM
         shell: pwsh
-        run: choco install nasm yasm -y --no-progress
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:RUNNER_TEMP\\nasm-2.16.03-win64.zip"
+          Invoke-WebRequest -Uri "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\\nasm-2.16.03" -Force
+          $nasmDir = "$env:RUNNER_TEMP\\nasm-2.16.03\\nasm-2.16.03"
+          if (-not (Test-Path "$nasmDir\\nasm.exe")) { throw "Pinned NASM executable not found" }
+          Add-Content $env:GITHUB_PATH $nasmDir
+          & "$nasmDir\\nasm.exe" -v
       - name: Clone upstream xavs2
         shell: pwsh
         run: |
           git clone --depth 1 https://github.com/pkuvcl/xavs2.git sources/xavs2
           git -C sources/xavs2 rev-parse HEAD | Tee-Object -FilePath xavs2-commit.txt
+          Copy-Item "$env:RUNNER_TEMP\\nasm-2.16.03\\nasm-2.16.03\\nasm.exe" sources/xavs2/build/vs2013/nasm.exe -Force
+      - name: Diagnose upstream NASM invocation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location sources/xavs2/build/vs2013
+          .\\nasm.exe -v
+          .\\nasm.exe -Xvc -f win64 -o "$env:RUNNER_TEMP\\xavs2-probe.obj" -I"..\\..\\source\\common\\x86/" -DHIGH_BIT_DEPTH=0 -DBIT_DEPTH=8 -DARCH_X86_64=1 "..\\..\\source\\common\\x86\\blockcopy8.asm" 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\\xavs2-nasm-probe.log"
+          if ($LASTEXITCODE -ne 0) { throw "xavs2 direct NASM probe failed: $LASTEXITCODE" }
+          Pop-Location
       - name: Build upstream x64 solution
         shell: pwsh
         run: |
@@ -43,6 +61,7 @@ jobs:
             xavs2-commit.txt
             xavs2-build.log
             xavs2-artifacts.txt
+            xavs2-nasm-probe.log
           if-no-files-found: warn
 
   davs2-msvc:
@@ -54,14 +73,32 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Install NASM
+      - name: Install pinned NASM
         shell: pwsh
-        run: choco install nasm -y --no-progress
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:RUNNER_TEMP\\nasm-2.16.03-win64.zip"
+          Invoke-WebRequest -Uri "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\\nasm-2.16.03" -Force
+          $nasmDir = "$env:RUNNER_TEMP\\nasm-2.16.03\\nasm-2.16.03"
+          if (-not (Test-Path "$nasmDir\\nasm.exe")) { throw "Pinned NASM executable not found" }
+          Add-Content $env:GITHUB_PATH $nasmDir
+          & "$nasmDir\\nasm.exe" -v
       - name: Clone upstream davs2
         shell: pwsh
         run: |
           git clone --depth 1 https://github.com/pkuvcl/davs2.git sources/davs2
           git -C sources/davs2 rev-parse HEAD | Tee-Object -FilePath davs2-commit.txt
+      - name: Diagnose upstream NASM invocation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Command nasm.exe | Format-List * | Out-String | Tee-Object -FilePath nasm-command.txt
+          nasm.exe -v
+          Push-Location sources/davs2/build/vs2013
+          nasm.exe -Xvc -f win64 -o "$env:RUNNER_TEMP\\davs2-probe.obj" -I"..\\..\\source\\common\\x86/" -DSTACK_ALIGNMENT=32 -DHIGH_BIT_DEPTH=0 -DBIT_DEPTH=8 -DARCH_X86_64=1 "..\\..\\source\\common\\x86\\blockcopy8.asm" 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\\davs2-nasm-probe.log"
+          if ($LASTEXITCODE -ne 0) { throw "davs2 direct NASM probe failed: $LASTEXITCODE" }
+          Pop-Location
       - name: Build upstream x64 solution
         shell: pwsh
         run: |
@@ -77,6 +114,8 @@ jobs:
             davs2-commit.txt
             davs2-build.log
             davs2-artifacts.txt
+            davs2-nasm-probe.log
+            nasm-command.txt
           if-no-files-found: warn
 
   uavs3d-msvc:
@@ -88,11 +127,6 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Add Git Unix tools for upstream version script
-        shell: pwsh
-        run: |
-          $gitUsrBin = 'C:\Program Files\Git\usr\bin'
-          if (Test-Path $gitUsrBin) { Add-Content $env:GITHUB_PATH $gitUsrBin }
       - name: Clone upstream uavs3d
         shell: pwsh
         run: |
@@ -110,7 +144,7 @@ jobs:
           '@
           $new = @'
             if(MSVC)
-              # SSE4.2 intrinsics compile for the x64 MSVC target without GCC-specific switches.
+              # SSE4.2 intrinsics are accepted by the x64 MSVC target without a GCC-style -msse4.2 switch.
               set_source_files_properties(${DIR_X86_SRC} PROPERTIES COMPILE_FLAGS "")
               set_source_files_properties(${DIR_X86_256_SRC} PROPERTIES COMPILE_FLAGS "/arch:AVX2")
             else()
@@ -127,7 +161,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake -S sources/uavs3d/source -B build/uavs3d-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix" -DCOMPILE_10BIT=1 -DBUILD_SHARED_LIBS=OFF 2>&1 | Tee-Object -FilePath uavs3d-configure.log
+          cmake -S sources/uavs3d/source -B build/uavs3d-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix" -DCOMPILE_10BIT=1 -DBUILD_SHARED_LIBS=OFF '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>' 2>&1 | Tee-Object -FilePath uavs3d-configure.log
           if ($LASTEXITCODE -ne 0) { throw "uavs3d CMake configure failed: $LASTEXITCODE" }
           cmake --build build/uavs3d-msvc --config Release --parallel 2>&1 | Tee-Object -FilePath uavs3d-build.log
           if ($LASTEXITCODE -ne 0) { throw "uavs3d MSVC build failed: $LASTEXITCODE" }
