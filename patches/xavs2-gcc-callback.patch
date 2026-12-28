@@ -12,3 +12,17 @@ index 0000000..0000000 100644
 +    xavs2_t *h = (xavs2_t *)arg;
      aec_t            aec;
      frame_info_t    *frame = h->frameinfo;
+
+diff --git a/source/encoder/parameters.c b/source/encoder/parameters.c
+index 0000000..0000000 100644
+--- a/source/encoder/parameters.c
++++ b/source/encoder/parameters.c
+@@ -528,7 +528,7 @@
+  *          : the file size must be
+  *          : less than 2M bytes
+  * ---------------------------------------------------------------------------
+  */
+-static char *xavs2_get_configs(int argc, const char * const *argv)
++static char *xavs2_get_configs(int argc, char * const *argv)
+ {
+     const int size_file_max = 1 << 20; // 1MB
